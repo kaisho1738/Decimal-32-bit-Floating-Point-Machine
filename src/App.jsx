@@ -4,6 +4,7 @@ import Header from './components/Header.jsx';
 import DecimalInputCard from './components/DecimalInputCard.jsx';
 import Decimal32OutputCard from './components/Decimal32OutputCard.jsx';
 import EncodingBreakdownCard from './components/EncodingBreakdownCard.jsx';
+import RoundingPage from './components/RoundingPage.jsx';
 import { encodeDecimal32 } from './engine/decimal32.js';
 
 const INITIAL_INPUT = '-123.45';
@@ -42,6 +43,8 @@ export default function App() {
       <Header activeTab={activeTab} onSelectTab={setActiveTab} />
 
       <main className="mx-auto max-w-4xl space-y-5 px-4 py-7 sm:px-6 sm:py-9">
+        {activeTab === 'rounding' ? <RoundingPage /> : (
+        <>
         <DecimalInputCard
           value={input}
           onChange={handleInputChange}
@@ -82,6 +85,8 @@ export default function App() {
             <Decimal32OutputCard result={result} />
             <EncodingBreakdownCard result={result} />
           </>
+        )}
+        </>
         )}
       </main>
     </div>

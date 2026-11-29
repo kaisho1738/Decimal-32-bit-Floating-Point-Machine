@@ -2,7 +2,7 @@ import { Cpu } from 'lucide-react';
 
 const TABS = [
   { id: 'converter', label: 'Converter', enabled: true },
-  { id: 'rounding', label: 'Rounding', enabled: false },
+  { id: 'rounding', label: 'Rounding', enabled: true },
   { id: 'arithmetic', label: 'Arithmetic', enabled: false },
 ];
 
