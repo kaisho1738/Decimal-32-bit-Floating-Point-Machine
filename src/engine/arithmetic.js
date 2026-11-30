@@ -1,4 +1,10 @@
-import { decodeDecimal32Bits, encodeDecimal32, roundAndEncodeDecimal32 } from './decimal32.js';
+import {
+  DECIMAL32_PRECISION,
+  DECIMAL32_Q_MIN,
+  decodeDecimal32Bits,
+  encodeDecimal32,
+  roundAndEncodeDecimal32,
+} from './decimal32.js';
 import { ROUNDING_MODES } from './rounding.js';
 
 function decimalText({ sign, significand, exponent, kind }) {
@@ -43,8 +49,8 @@ function readOperand(operand) {
   return { error: 'Choose Decimal or IEEE Hex.' };
 }
 
-function specialResult(kind, sign, detail, flags = {}) {
-  const result = encodeDecimal32(`${sign ? '-' : ''}${kind}`);
+function specialResult(value, sign, detail, flags = {}) {
+  const result = encodeDecimal32(`${sign ? '-' : ''}${value}`);
   Object.assign(result.flags, flags);
   return { result, steps: [{ title: 'Special case', detail }] };
 }
@@ -121,6 +127,90 @@ function subtract(left, right, mode) {
   };
 }
 
+function coefficientOrder(numerator, denominator) {
+  const estimate = numerator.toString().length - denominator.toString().length;
+  const meetsEstimate = estimate >= 0
+    ? numerator >= denominator * 10n ** BigInt(estimate)
+    : numerator * 10n ** BigInt(-estimate) >= denominator;
+  return meetsEstimate ? estimate : estimate - 1;
+}
+
+function divide(left, right, mode) {
+  const sign = left.sign ^ right.sign;
+  const leftInfinite = left.kind === 'infinity';
+  const rightInfinite = right.kind === 'infinity';
+
+  if (leftInfinite && rightInfinite) {
+    return specialResult('qNaN', 0, 'Infinity divided by infinity is invalid.', { invalidOperation: true });
+  }
+  if (leftInfinite) {
+    return specialResult('Infinity', sign, 'An infinite dividend yields signed infinity.');
+  }
+  if (rightInfinite) {
+    return specialResult(`0e${DECIMAL32_Q_MIN}`, sign, 'A finite dividend divided by infinity yields signed zero.');
+  }
+
+  const numerator = BigInt(left.significand);
+  const denominator = BigInt(right.significand);
+  if (denominator === 0n) {
+    if (numerator === 0n) {
+      return specialResult('qNaN', 0, 'Zero divided by zero is invalid.', { invalidOperation: true });
+    }
+    return specialResult('Infinity', sign, 'A nonzero finite value divided by zero yields signed infinity.', {
+      divisionByZero: true,
+    });
+  }
+
+  const preferredQuantum = left.exponent - right.exponent;
+  if (numerator === 0n) {
+    return specialResult(`0e${preferredQuantum}`, sign, 'A zero dividend yields signed zero.');
+  }
+
+  // Compute one digit beyond the final precision. The remainder determines
+  // whether the expansion beyond that digit contains any nonzero digits.
+  const order = preferredQuantum + coefficientOrder(numerator, denominator);
+  const resultQuantum = Math.max(DECIMAL32_Q_MIN, order - (DECIMAL32_PRECISION - 1));
+  const guardQuantum = resultQuantum - 1;
+  const shift = preferredQuantum - guardQuantum;
+  const scaledNumerator = numerator * 10n ** BigInt(Math.max(0, shift));
+  const scaledDenominator = denominator * 10n ** BigInt(Math.max(0, -shift));
+  const quotient = scaledNumerator / scaledDenominator;
+  const remainder = scaledNumerator % scaledDenominator;
+
+  let digits = quotient.toString();
+  let quantum = guardQuantum;
+  if (remainder === 0n) {
+    // Preserve the preferred exponent when the exact coefficient permits it.
+    while (quantum < preferredQuantum && digits.endsWith('0')) {
+      digits = digits.slice(0, -1);
+      quantum += 1;
+    }
+  }
+
+  const rounded = roundResult({
+    sign, digits, quantum: BigInt(quantum), trailingNonzero: remainder !== 0n,
+  }, mode);
+  return {
+    result: rounded.result,
+    steps: [
+      {
+        title: 'Scale for division',
+        detail: `Subtract the operand exponents: ${left.exponent} − (${right.exponent}) = ${preferredQuantum}. Scale the coefficients to include the rounding digit at exponent ${guardQuantum}.`,
+      },
+      {
+        title: 'Divide coefficients',
+        detail: `${scaledNumerator} ÷ ${scaledDenominator} gives ${quotient} with remainder ${remainder}. The result sign is ${sign ? 'negative' : 'positive'}.`,
+      },
+      ...rounded.steps,
+    ],
+  };
+}
+
+const OPERATIONS = new Map([
+  ['subtract', subtract],
+  ['divide', divide],
+]);
+
 /**
  * Calculates with decimal32 operands and returns the encoded result and
  * worked steps. Typed decimal operands use the converter's ties-to-even mode.
@@ -131,7 +221,8 @@ export function calculateDecimal32({
   operation,
   roundingMode = ROUNDING_MODES.TIES_TO_EVEN,
 } = {}) {
-  if (operation !== 'subtract') {
+  const calculate = OPERATIONS.get(operation);
+  if (!calculate) {
     return { ok: false, error: 'Choose a supported operation.' };
   }
   if (!Object.values(ROUNDING_MODES).includes(roundingMode)) {
@@ -153,7 +244,7 @@ export function calculateDecimal32({
       signaling ? 'A signaling NaN becomes a quiet NaN and signals invalid operation.' : 'A quiet NaN propagates.',
       { invalidOperation: Boolean(signaling) }
     )
-    : subtract(...operands, roundingMode);
+    : calculate(...operands, roundingMode);
 
   return {
     ok: true,

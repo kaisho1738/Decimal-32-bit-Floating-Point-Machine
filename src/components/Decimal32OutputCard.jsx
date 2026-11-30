@@ -92,6 +92,11 @@ export default function Decimal32OutputCard({ result, decimal }) {
               Invalid operation
             </span>
           )}
+          {result.flags.divisionByZero && (
+            <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">
+              Division by zero
+            </span>
+          )}
           {result.flags.overflow && (
             <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
               Overflow

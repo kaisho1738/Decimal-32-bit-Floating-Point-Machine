@@ -10,6 +10,10 @@ function subtract(left, right, roundingMode) {
   return calculateDecimal32({ left, right, operation: 'subtract', roundingMode });
 }
 
+function divide(left, right, roundingMode) {
+  return calculateDecimal32({ left, right, operation: 'divide', roundingMode });
+}
+
 describe('decimal32 subtraction', () => {
   it('aligns mixed-format operands and generates all three result formats', () => {
     const result = subtract(decimal('12.5'), hex('0X' + encodeDecimal32('3.75').hexRaw));
@@ -82,5 +86,88 @@ describe('decimal32 subtraction', () => {
       decimal: '-qNaN', result: { hex: '0xFC000000', flags: { invalidOperation: true } },
     });
     expect(subtract(decimal('qNaN'), decimal('1')).decimal).toBe('qNaN');
+  });
+});
+
+describe('decimal32 division', () => {
+  it('keeps the preferred exponent for exact quotients when possible', () => {
+    const right = hex(encodeDecimal32('2').hexRaw);
+    expect(divide(decimal('1.00'), right)).toMatchObject({
+      decimal: '0.50', result: { exponent: -2, hex: encodeDecimal32('0.50').hex },
+    });
+    expect(divide(decimal('1'), right)).toMatchObject({
+      decimal: '0.5', result: { exponent: -1, flags: { inexact: false } },
+    });
+    // The converter encodes 1e96 with quantum 90, so the preferred quotient quantum is 90 - 6.
+    expect(divide(decimal('1e96'), decimal('1e6')).result.exponent).toBe(84);
+    expect(divide(decimal('1e90'), decimal('1e-1')).result).toMatchObject({
+      exponent: 90, significand: '0000010', hex: encodeDecimal32('1e91').hex,
+    });
+  });
+
+  it('uses the remainder to distinguish above-midpoint results from ties', () => {
+    const result = divide(decimal('5'), decimal('11'));
+    expect(result).toMatchObject({
+      decimal: '0.4545455', result: { hex: encodeDecimal32('0.4545455').hex, flags: { inexact: true } },
+    });
+    expect(result.steps.map(({ title }) => title)).toEqual([
+      'Left operand', 'Right operand', 'Scale for division', 'Divide coefficients', 'Round to decimal32',
+    ]);
+    expect(result.steps[3].detail).toContain('with remainder 5');
+    expect(result.steps[4].detail).toContain('Later nonzero digits: yes');
+    expect(divide(decimal('1'), decimal('3')).decimal).toBe('0.3333333');
+  });
+
+  it.each([
+    [ROUNDING_MODES.TIES_TO_EVEN, '0.6666667', '-0.6666667'],
+    [ROUNDING_MODES.CHOP, '0.6666666', '-0.6666666'],
+    [ROUNDING_MODES.ROUND_UP, '0.6666667', '-0.6666666'],
+    [ROUNDING_MODES.ROUND_DOWN, '0.6666666', '-0.6666667'],
+  ])('uses %s for a repeating quotient of either sign', (mode, positive, negative) => {
+    expect(divide(decimal('2'), decimal('3'), mode).decimal).toBe(positive);
+    expect(divide(decimal('2'), decimal('-3'), mode).decimal).toBe(negative);
+  });
+
+  it('rounds directly at the subnormal exponent, even when all retained digits are zero', () => {
+    expect(divide(decimal('2e-101'), decimal('2'))).toMatchObject({
+      decimal: '1e-101', result: { hex: '0x00000001', flags: { inexact: false, subnormal: true, underflow: false } },
+    });
+    expect(divide(decimal('1e-101'), decimal('2'))).toMatchObject({
+      decimal: '0', result: { hex: '0x00000000', flags: { inexact: true, underflow: true } },
+    });
+    expect(divide(decimal('-1e-101'), decimal('2'), ROUNDING_MODES.ROUND_DOWN)).toMatchObject({
+      decimal: '-1e-101', result: { hex: '0x80000001', flags: { inexact: true, subnormal: true, underflow: true } },
+    });
+    expect(divide(decimal('1e-101'), decimal('1e96'), ROUNDING_MODES.ROUND_UP).result.hex).toBe('0x00000001');
+    expect(divide(decimal('9999995e-101'), decimal('10'))).toMatchObject({
+      decimal: '1.000000e-95', result: {
+        exponent: -101, significand: '1000000', flags: { inexact: true, subnormal: false, underflow: false },
+      },
+    });
+  });
+
+  it('applies the selected rounding mode on overflow', () => {
+    expect(divide(decimal('9.999999e96'), decimal('0.1'))).toMatchObject({
+      decimal: '+Infinity', result: { flags: { overflow: true, inexact: true } },
+    });
+    expect(divide(decimal('9.999999e96'), decimal('0.1'), ROUNDING_MODES.CHOP)).toMatchObject({
+      decimal: '9.999999e+96', result: { hex: '0x77F3FCFF', flags: { overflow: true, inexact: true } },
+    });
+  });
+
+  it('handles division by zero, signed zeros, infinities, and NaNs', () => {
+    expect(divide(decimal('1'), decimal('-0'))).toMatchObject({
+      decimal: '-Infinity', result: { hex: '0xF8000000', flags: { divisionByZero: true } },
+    });
+    expect(divide(decimal('0'), decimal('0'))).toMatchObject({
+      decimal: 'qNaN', result: { flags: { invalidOperation: true } },
+    });
+    expect(divide(decimal('Inf'), decimal('-Inf'))).toMatchObject({
+      decimal: 'qNaN', result: { flags: { invalidOperation: true } },
+    });
+    expect(divide(decimal('-Inf'), decimal('0')).result.flags.divisionByZero).toBeUndefined();
+    expect(divide(decimal('4'), decimal('-Inf')).result.hex).toBe('0x80000000');
+    expect(divide(decimal('0.00'), decimal('-2')).result.hex).toBe(encodeDecimal32('-0.00').hex);
+    expect(divide(hex('7E000000'), decimal('2')).result.flags.invalidOperation).toBe(true);
   });
 });

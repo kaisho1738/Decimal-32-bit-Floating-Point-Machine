@@ -94,6 +94,7 @@ export default function ArithmeticPage() {
                 onChange={(event) => updateField(setOperation, event.target.value)}
               >
                 <option value="subtract">Subtraction</option>
+                <option value="divide">Division</option>
               </select>
             </div>
             <div className="space-y-1">
