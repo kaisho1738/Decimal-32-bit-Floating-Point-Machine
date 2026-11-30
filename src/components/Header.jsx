@@ -1,9 +1,9 @@
 import { Cpu } from 'lucide-react';
 
 const TABS = [
-  { id: 'converter', label: 'Converter', enabled: true },
-  { id: 'rounding', label: 'Rounding', enabled: true },
-  { id: 'arithmetic', label: 'Arithmetic', enabled: false },
+  { id: 'converter', label: 'Converter' },
+  { id: 'rounding', label: 'Rounding' },
+  { id: 'arithmetic', label: 'Arithmetic' },
 ];
 
 export default function Header({ activeTab, onSelectTab }) {
@@ -27,22 +27,6 @@ export default function Header({ activeTab, onSelectTab }) {
         <nav className="flex items-center gap-6" aria-label="Machine modes">
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
-            if (!tab.enabled) {
-              return (
-                <span
-                  key={tab.id}
-                  aria-disabled="true"
-                  title="Scheduled for a later phase"
-                  className="inline-flex cursor-not-allowed items-center gap-1.5 border-b-2 border-transparent py-2 text-sm font-medium text-slate-400 select-none"
-                >
-                  {tab.label}
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-400">
-                    Soon
-                  </span>
-                </span>
-              );
-            }
-
             return (
               <button
                 key={tab.id}

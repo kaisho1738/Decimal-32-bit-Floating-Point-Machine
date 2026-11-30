@@ -149,6 +149,136 @@ function encodeFiniteParts(sign, significand7, q) {
   };
 }
 
+function encodeSpecialParts(sign, kind, overflow = false) {
+  const isInfinity = kind === 'infinity';
+  const isSignaling = kind === 'snan';
+  const comb = isInfinity ? '11110' : '11111';
+  const expCont = isSignaling ? '100000' : '000000';
+
+  let label = isSignaling ? 'Signaling NaN' : 'Quiet NaN';
+  if (isInfinity) {
+    label = sign ? '-Infinity' : '+Infinity';
+  }
+  if (overflow) {
+    label = 'Overflow → Infinity';
+  }
+
+  return {
+    ok: true,
+    category: kind,
+    label,
+    sign,
+    significand: null,
+    exponent: null,
+    biasedExponent: null,
+    decletDigits: null,
+    flags: { inexact: overflow, overflow, underflow: false, subnormal: false },
+    ...formatBitsOutput(String(sign), comb, expCont, '0000000000', '0000000000'),
+  };
+}
+
+function formatFiniteResult(sign, digits, exponent, inexact = false, overflow = false) {
+  const isZero = digits === '0';
+  const minNormalOrder = DECIMAL32_Q_MIN + DECIMAL32_PRECISION - 1;
+  const isSubnormal = !isZero && exponent + digits.length - 1 < minNormalOrder;
+  const underflow = inexact && (isZero || isSubnormal);
+  const significand = digits.padStart(DECIMAL32_PRECISION, '0');
+
+  let category = 'finite';
+  let label = overflow ? 'Overflow → Max finite' : 'Finite · DPD';
+  if (isZero) {
+    category = 'zero';
+    label = underflow ? 'Underflow → Zero' : 'Zero · DPD';
+  } else if (isSubnormal) {
+    category = 'subnormal';
+    label = 'Subnormal · DPD';
+  }
+
+  return {
+    ok: true,
+    category,
+    label,
+    sign,
+    significand,
+    exponent,
+    flags: { inexact, overflow, underflow, subnormal: isSubnormal },
+    ...encodeFiniteParts(sign, significand, exponent),
+  };
+}
+
+/**
+ * Rounds a finite coefficient once, at seven digits or at the minimum
+ * exponent if that allows fewer digits. A nonzero tail beyond the supplied
+ * digits is allowed when those digits already include the rounding digit.
+ */
+export function roundAndEncodeDecimal32(
+  { sign, digits, quantum, trailingNonzero = false },
+  mode = ROUNDING_MODES.TIES_TO_EVEN
+) {
+  let coefficient = digits.replace(/^0+/, '') || '0';
+  if (coefficient === '0' && !trailingNonzero) {
+    return { result: formatFiniteResult(sign, coefficient, clampQuantum(quantum)), rounding: null };
+  }
+
+  let q = quantum;
+  let rounding = null;
+  const precisionShift = BigInt(Math.max(0, coefficient.length - DECIMAL32_PRECISION));
+  const exponentShift = BigInt(DECIMAL32_Q_MIN) - q;
+  const shift = precisionShift > exponentShift ? precisionShift : exponentShift;
+
+  if (shift > 0n) {
+    // If even the first discarded digit is zero, keep just that zero and
+    // record the original coefficient as a nonzero tail.
+    const beyondDigits = shift > BigInt(coefficient.length);
+    const padded = beyondDigits ? '00' : coefficient.padStart(Number(shift) + 1, '0');
+    const keep = beyondDigits ? 1 : padded.length - Number(shift);
+    const retained = padded.slice(0, keep);
+    const discarded = padded.slice(keep);
+    const nonzeroTail = beyondDigits || trailingNonzero;
+    const rounded = roundDecimalDigits(padded, keep, mode, sign === 1, nonzeroTail);
+
+    // A carry below full precision fits in the coefficient at the same exponent.
+    const carryRaisesExponent = rounded.carry && keep === DECIMAL32_PRECISION;
+    q += shift;
+    rounding = {
+      retained,
+      firstDiscarded: discarded[0],
+      sticky: nonzeroTail || /[1-9]/.test(discarded.slice(1)),
+      incremented: rounded.carry || rounded.digits !== retained,
+      carry: carryRaisesExponent,
+      inexact: rounded.inexact,
+      quantum: q.toString(),
+    };
+    coefficient = rounded.digits.replace(/^0+/, '') || '0';
+    if (rounded.carry && !carryRaisesExponent) {
+      coefficient += '0';
+    }
+    if (carryRaisesExponent) {
+      q += 1n;
+    }
+  }
+
+  if (q > BigInt(DECIMAL32_Q_MAX)) {
+    const shiftLeft = q - BigInt(DECIMAL32_Q_MAX);
+    if (shiftLeft > BigInt(DECIMAL32_PRECISION - coefficient.length)) {
+      const toInfinity = mode === ROUNDING_MODES.TIES_TO_EVEN ||
+        (mode === ROUNDING_MODES.ROUND_UP && sign === 0) ||
+        (mode === ROUNDING_MODES.ROUND_DOWN && sign === 1);
+      const result = toInfinity
+        ? encodeSpecialParts(sign, 'infinity', true)
+        : formatFiniteResult(sign, '9'.repeat(DECIMAL32_PRECISION), DECIMAL32_Q_MAX, true, true);
+      return { result, rounding };
+    }
+    coefficient = coefficient.padEnd(coefficient.length + Number(shiftLeft), '0');
+    q = BigInt(DECIMAL32_Q_MAX);
+  }
+
+  return {
+    result: formatFiniteResult(sign, coefficient, Number(q), rounding?.inexact ?? false),
+    rounding,
+  };
+}
+
 /**
  * Converts a decimal string into IEEE 754 decimal32 (DPD) representation.
  * Returns spaced binary, hexadecimal, and full breakdown metadata.
@@ -158,188 +288,14 @@ export function encodeDecimal32(rawInput) {
   if (parsed.error) {
     return { ok: false, error: parsed.error };
   }
-
-  const signStr = String(parsed.sign);
-
-  // Special values: Infinity, qNaN, sNaN
-  if (parsed.kind === 'infinity') {
-    const bits = formatBitsOutput(signStr, '11110', '000000', '0000000000', '0000000000');
-    return {
-      ok: true,
-      category: 'infinity',
-      label: parsed.sign ? '-Infinity' : '+Infinity',
-      sign: parsed.sign,
-      significand: null,
-      exponent: null,
-      biasedExponent: null,
-      decletDigits: null,
-      flags: { inexact: false, overflow: false, underflow: false, subnormal: false },
-      ...bits,
-    };
+  if (parsed.kind !== 'finite') {
+    return encodeSpecialParts(parsed.sign, parsed.kind);
   }
-
-  if (parsed.kind === 'qnan' || parsed.kind === 'snan') {
-    const isSignaling = parsed.kind === 'snan';
-    const expCont6 = isSignaling ? '100000' : '000000';
-    const bits = formatBitsOutput(signStr, '11111', expCont6, '0000000000', '0000000000');
-    return {
-      ok: true,
-      category: parsed.kind,
-      label: isSignaling ? 'Signaling NaN' : 'Quiet NaN',
-      sign: parsed.sign,
-      significand: null,
-      exponent: null,
-      biasedExponent: null,
-      decletDigits: null,
-      flags: { inexact: false, overflow: false, underflow: false, subnormal: false },
-      ...bits,
-    };
-  }
-
-  // Finite numbers (including zero)
-  const stripped = parsed.rawDigits.replace(/^0+/, '');
-  let inexact = false;
-  let overflow = false;
-  let underflow = false;
-
-  // Handle exact zero (preserve sign and cohort quantum clamped to [Q_MIN, Q_MAX])
-  if (stripped.length === 0) {
-    const q = clampQuantum(parsed.quantum);
-    const encoded = encodeFiniteParts(parsed.sign, '0000000', q);
-    return {
-      ok: true,
-      category: 'zero',
-      label: 'Zero · DPD',
-      sign: parsed.sign,
-      significand: '0000000',
-      exponent: q,
-      flags: { inexact: false, overflow: false, underflow: false, subnormal: false },
-      ...encoded,
-    };
-  }
-
-  let digits = stripped;
-  let qBig = parsed.quantum;
-
-  // Step 1: Round significand down to 7 digits only if the resulting quantum stays >= Q_MIN.
-  const qAfterPrecisionRound =
-    qBig + BigInt(Math.max(0, digits.length - DECIMAL32_PRECISION));
-  if (
-    digits.length > DECIMAL32_PRECISION &&
-    qAfterPrecisionRound >= BigInt(DECIMAL32_Q_MIN)
-  ) {
-    const excess = digits.length - DECIMAL32_PRECISION;
-    const rounded = roundDecimalDigits(
-      digits,
-      DECIMAL32_PRECISION,
-      ROUNDING_MODES.TIES_TO_EVEN,
-      parsed.sign === 1
-    );
-    digits = rounded.digits;
-    inexact = inexact || rounded.inexact;
-    qBig += BigInt(excess);
-    if (rounded.carry) {
-      qBig += 1n;
-    }
-  }
-
-  // Step 2: Handle large exponent q > Q_MAX (left-shift trailing zeros while digits <= 7)
-  if (qBig > BigInt(DECIMAL32_Q_MAX)) {
-    const neededShift = qBig - BigInt(DECIMAL32_Q_MAX);
-    const maxShift = BigInt(DECIMAL32_PRECISION - digits.length);
-
-    if (neededShift <= maxShift) {
-      digits = digits.padEnd(digits.length + Number(neededShift), '0');
-      qBig = BigInt(DECIMAL32_Q_MAX);
-    } else {
-      // Overflow to +/- Infinity
-      overflow = true;
-      inexact = true;
-      const bits = formatBitsOutput(signStr, '11110', '000000', '0000000000', '0000000000');
-      return {
-        ok: true,
-        category: 'infinity',
-        label: 'Overflow → Infinity',
-        sign: parsed.sign,
-        significand: null,
-        exponent: null,
-        biasedExponent: null,
-        decletDigits: null,
-        flags: { inexact, overflow, underflow: false, subnormal: false },
-        ...bits,
-      };
-    }
-  }
-
-  // Step 3: Handle small exponent q < Q_MIN (right-shift with rounding toward subnormals / zero)
-  if (qBig < BigInt(DECIMAL32_Q_MIN)) {
-    const shiftRight = BigInt(DECIMAL32_Q_MIN) - qBig;
-    if (shiftRight > BigInt(digits.length + 1)) {
-      const encoded = encodeFiniteParts(parsed.sign, '0000000', DECIMAL32_Q_MIN);
-      return {
-        ok: true,
-        category: 'zero',
-        label: 'Underflow → Zero',
-        sign: parsed.sign,
-        significand: '0000000',
-        exponent: DECIMAL32_Q_MIN,
-        flags: { inexact: true, overflow: false, underflow: true, subnormal: false },
-        ...encoded,
-      };
-    }
-
-    const shiftNum = Number(shiftRight);
-    const minLen = Math.max(digits.length + 1, shiftNum + 1);
-    const padded = digits.padStart(minLen, '0');
-    const targetLen = padded.length - shiftNum;
-    const rounded = roundDecimalDigits(
-      padded,
-      targetLen,
-      ROUNDING_MODES.TIES_TO_EVEN,
-      parsed.sign === 1
-    );
-    digits = rounded.digits.replace(/^0+/, '') || '0';
-    inexact = inexact || rounded.inexact;
-    qBig = BigInt(DECIMAL32_Q_MIN);
-
-    if (digits === '0') {
-      underflow = true;
-      const encoded = encodeFiniteParts(parsed.sign, '0000000', DECIMAL32_Q_MIN);
-      return {
-        ok: true,
-        category: 'zero',
-        label: 'Underflow → Zero',
-        sign: parsed.sign,
-        significand: '0000000',
-        exponent: DECIMAL32_Q_MIN,
-        flags: { inexact, overflow: false, underflow, subnormal: false },
-        ...encoded,
-      };
-    }
-  }
-
-  const q = Number(qBig);
-  const significand7 = digits.padStart(DECIMAL32_PRECISION, '0');
-
-  // A finite non-zero decimal32 is subnormal when its magnitude < 10^(Q_MIN + P - 1) = 10^-95,
-  // equivalently q + (digits.length - 1) < -95.
-  const msdOrder = q + (digits.length - 1);
-  const isSubnormal = msdOrder < -95;
-  if (isSubnormal && inexact) {
-    underflow = true;
-  }
-
-  const encoded = encodeFiniteParts(parsed.sign, significand7, q);
-  return {
-    ok: true,
-    category: isSubnormal ? 'subnormal' : 'finite',
-    label: isSubnormal ? 'Subnormal · DPD' : 'Finite · DPD',
+  return roundAndEncodeDecimal32({
     sign: parsed.sign,
-    significand: significand7,
-    exponent: q,
-    flags: { inexact, overflow, underflow, subnormal: isSubnormal },
-    ...encoded,
-  };
+    digits: parsed.rawDigits,
+    quantum: parsed.quantum,
+  }).result;
 }
 
 /**

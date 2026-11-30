@@ -45,7 +45,7 @@ function CopyButton({ textToCopy, label }) {
   );
 }
 
-export default function Decimal32OutputCard({ result }) {
+export default function Decimal32OutputCard({ result, decimal }) {
   if (!result || !result.ok) {
     return null;
   }
@@ -87,6 +87,11 @@ export default function Decimal32OutputCard({ result }) {
           IEEE 754 Decimal32 Output
         </h2>
         <div className="flex flex-wrap items-center gap-1.5">
+          {result.flags.invalidOperation && (
+            <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
+              Invalid operation
+            </span>
+          )}
           {result.flags.overflow && (
             <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">
               Overflow
@@ -109,6 +114,15 @@ export default function Decimal32OutputCard({ result }) {
           </span>
         </div>
       </div>
+
+      {decimal !== undefined && (
+        <div className="mb-5">
+          <h3 className="mb-2 text-xs font-medium text-slate-600">Decimal</h3>
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-base font-medium text-slate-900">
+            {decimal}
+          </div>
+        </div>
+      )}
 
       {/* Binary representation */}
       <div className="mb-5">
