@@ -153,12 +153,38 @@ function encodeFiniteParts(sign, significand7, q) {
  * Converts a decimal string into IEEE 754 decimal32 (DPD) representation.
  * Returns spaced binary, hexadecimal, and full breakdown metadata.
  */
-export function encodeDecimal32(rawInput) {
+export function encodeDecimal32(rawInput, mode = ROUNDING_MODES.TIES_TO_EVEN) {
   const parsed = parseDecimalInput(rawInput);
   if (parsed.error) {
     return { ok: false, error: parsed.error };
   }
+  return encodeParsedDecimal32(parsed, mode);
+}
 
+/**
+ * Overflow policy per IEEE 754 section 7.4: nearest-even always overflows to Infinity,
+ * while directed modes overflow to Infinity only when rounding away from zero;
+ * otherwise the result saturates at the largest finite magnitude (9.999999e96).
+ */
+function overflowGoesToInfinity(mode, isNegative) {
+  switch (mode) {
+    case ROUNDING_MODES.CHOP:
+      return false;
+    case ROUNDING_MODES.ROUND_UP:
+      return !isNegative;
+    case ROUNDING_MODES.ROUND_DOWN:
+      return isNegative;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Encodes an already-parsed value ({ kind, sign, rawDigits, quantum }) into decimal32 using
+ * the requested rounding mode. Arithmetic results (exact BigInt coefficient + exponent)
+ * enter the encoder here so they are rounded exactly once, with the selected mode.
+ */
+export function encodeParsedDecimal32(parsed, mode = ROUNDING_MODES.TIES_TO_EVEN) {
   const signStr = String(parsed.sign);
 
   // Special values: Infinity, qNaN, sNaN
@@ -232,7 +258,7 @@ export function encodeDecimal32(rawInput) {
     const rounded = roundDecimalDigits(
       digits,
       DECIMAL32_PRECISION,
-      ROUNDING_MODES.TIES_TO_EVEN,
+      mode,
       parsed.sign === 1
     );
     digits = rounded.digits;
@@ -252,9 +278,22 @@ export function encodeDecimal32(rawInput) {
       digits = digits.padEnd(digits.length + Number(neededShift), '0');
       qBig = BigInt(DECIMAL32_Q_MAX);
     } else {
-      // Overflow to +/- Infinity
+      // Overflow: Infinity or the largest finite value, depending on the rounding mode.
       overflow = true;
       inexact = true;
+      if (!overflowGoesToInfinity(mode, parsed.sign === 1)) {
+        const maxEncoded = encodeFiniteParts(parsed.sign, '9999999', DECIMAL32_Q_MAX);
+        return {
+          ok: true,
+          category: 'finite',
+          label: 'Overflow → Max Finite',
+          sign: parsed.sign,
+          significand: '9999999',
+          exponent: DECIMAL32_Q_MAX,
+          flags: { inexact, overflow, underflow: false, subnormal: false },
+          ...maxEncoded,
+        };
+      }
       const bits = formatBitsOutput(signStr, '11110', '000000', '0000000000', '0000000000');
       return {
         ok: true,
@@ -275,6 +314,24 @@ export function encodeDecimal32(rawInput) {
   if (qBig < BigInt(DECIMAL32_Q_MIN)) {
     const shiftRight = BigInt(DECIMAL32_Q_MIN) - qBig;
     if (shiftRight > BigInt(digits.length + 1)) {
+      // Value is below 0.1 ulp of the smallest subnormal. Only a mode rounding away from
+      // zero can produce a non-zero result (the minimum subnormal, 1e-101).
+      const roundsAway =
+        (mode === ROUNDING_MODES.ROUND_UP && parsed.sign === 0) ||
+        (mode === ROUNDING_MODES.ROUND_DOWN && parsed.sign === 1);
+      if (roundsAway) {
+        const minSub = encodeFiniteParts(parsed.sign, '0000001', DECIMAL32_Q_MIN);
+        return {
+          ok: true,
+          category: 'subnormal',
+          label: 'Subnormal · DPD',
+          sign: parsed.sign,
+          significand: '0000001',
+          exponent: DECIMAL32_Q_MIN,
+          flags: { inexact: true, overflow: false, underflow: true, subnormal: true },
+          ...minSub,
+        };
+      }
       const encoded = encodeFiniteParts(parsed.sign, '0000000', DECIMAL32_Q_MIN);
       return {
         ok: true,
@@ -295,7 +352,7 @@ export function encodeDecimal32(rawInput) {
     const rounded = roundDecimalDigits(
       padded,
       targetLen,
-      ROUNDING_MODES.TIES_TO_EVEN,
+      mode,
       parsed.sign === 1
     );
     digits = rounded.digits.replace(/^0+/, '') || '0';

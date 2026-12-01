@@ -3,7 +3,7 @@ import { Cpu } from 'lucide-react';
 const TABS = [
   { id: 'converter', label: 'Converter', enabled: true },
   { id: 'rounding', label: 'Rounding', enabled: true },
-  { id: 'arithmetic', label: 'Arithmetic', enabled: false },
+  { id: 'arithmetic', label: 'Arithmetic', enabled: true },
 ];
 
 export default function Header({ activeTab, onSelectTab }) {
