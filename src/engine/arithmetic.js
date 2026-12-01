@@ -1,10 +1,9 @@
 /**
  * Decimal32 arithmetic (subtraction and division) with selectable rounding.
  *
- * Strategy: every operand is decoded to an exact (sign, BigInt coefficient, exponent) triple,
- * the operation is carried out EXACTLY with BigInt (no binary64 Number arithmetic), and the
- * exact result is rounded to 7 digits exactly once by the shared decimal32 encoder.
- * Each stage also records a human-readable step for the UI.
+ * Strategy: every operand is decoded to an exact triple, the operation
+ * is carried out EXACTLY with BigInt, and the exact result is rounded
+ * to 7 digits exactly once by the shared decimal32 encoder.
  */
 import { ROUNDING_MODES, roundDecimalDigits } from './rounding.js';
 import {
@@ -29,10 +28,6 @@ export const MODE_NAMES = {
 // Division scales the dividend so the integer quotient has at least this many digits
 // (7 kept + guard + room for the sticky digit), which makes rounding exact for every mode.
 const DIVISION_MIN_QUOTIENT_DIGITS = DECIMAL32_PRECISION + 3;
-
-/* ------------------------------------------------------------------ */
-/* Formatting helpers                                                  */
-/* ------------------------------------------------------------------ */
 
 /**
  * Formats sign x digits x 10^q as scientific (d.dddddde+X) and, when the exponent is
@@ -71,18 +66,16 @@ function decimalFromEncoded(encoded) {
   }
 }
 
+/** Returns the display symbol for a sign bit (1 = negative). */
 const signSymbol = (sign) => (sign ? '−' : '+');
 
+/** Short human-readable form of an operand for the step list, e.g. "+12345 × 10^-3". */
 function describeOperand(op) {
   if (op.kind === 'infinity') return `${signSymbol(op.sign)}Infinity`;
   if (op.kind === 'qnan') return 'Quiet NaN (qNaN)';
   if (op.kind === 'snan') return 'Signaling NaN (sNaN)';
   return `${signSymbol(op.sign)}${op.coeff} × 10^${op.q}`;
 }
-
-/* ------------------------------------------------------------------ */
-/* Operand parsing                                                     */
-/* ------------------------------------------------------------------ */
 
 /**
  * Parses one operand, given either as a decimal string or as a decimal32 hex / 32-bit binary
@@ -98,6 +91,8 @@ export function parseOperand(raw, format, mode = ROUNDING_MODES.TIES_TO_EVEN) {
   let decoded;
   let inexact = false;
   let encoded = null;
+
+  // Hex / binary input is decoded directly; decimal input goes through the encoder first.
 
   if (format === OPERAND_FORMATS.HEX) {
     try {
@@ -126,6 +121,7 @@ export function parseOperand(raw, format, mode = ROUNDING_MODES.TIES_TO_EVEN) {
     }
   }
 
+  // Convert the decoded fields into the exact BigInt triple used by the arithmetic below.
   const operand =
     decoded.kind === 'finite'
       ? {
@@ -141,6 +137,7 @@ export function parseOperand(raw, format, mode = ROUNDING_MODES.TIES_TO_EVEN) {
   return { ok: true, operand, inexact, encoded: normalised };
 }
 
+/** Converts an operand back into the { kind, sign, rawDigits, quantum } shape the encoder accepts. */
 function toParsed(op) {
   if (op.kind === 'finite') {
     return { kind: 'finite', sign: op.sign, rawDigits: op.coeff.toString(), quantum: op.q };
@@ -148,10 +145,10 @@ function toParsed(op) {
   return { kind: op.kind, sign: op.sign };
 }
 
-/* ------------------------------------------------------------------ */
-/* Operations (each returns a parsed result for the encoder)           */
-/* ------------------------------------------------------------------ */
-
+/**
+ * Handles NaN operands for both operations. Returns null when neither operand is a NaN.
+ * Any NaN input gives a quiet NaN; only a signaling NaN also raises the invalid flag.
+ */
 function nanOutcome(a, b, steps) {
   const aNaN = a.kind === 'qnan' || a.kind === 'snan';
   const bNaN = b.kind === 'qnan' || b.kind === 'snan';
@@ -166,12 +163,18 @@ function nanOutcome(a, b, steps) {
   return { parsed: { kind: 'qnan', sign: 0 }, invalid: signaling, divideByZero: false };
 }
 
+/** Builds the result for an invalid operation (e.g. Inf − Inf, 0 ÷ 0): a quiet NaN plus the invalid flag. */
 function invalidOutcome(steps, reason) {
   steps.push({ title: 'Invalid operation', detail: `${reason} The result is a quiet NaN and the invalid flag is raised.` });
   return { parsed: { kind: 'qnan', sign: 0 }, invalid: true, divideByZero: false };
 }
 
-/** A − B computed as A + (−B), exactly. */
+/**
+ * A − B computed as A + (−B), exactly.
+ * Order of checks: NaN, then infinities, then the finite case. The finite case aligns both
+ * coefficients to the smaller exponent, adds them as BigInt integers, and returns the exact
+ * sum. The caller rounds it to 7 digits.
+ */
 function subtract(a, b, mode, steps) {
   const negB = { ...b, sign: b.sign ^ 1 };
   steps.push({
@@ -182,6 +185,7 @@ function subtract(a, b, mode, steps) {
   const nan = nanOutcome(a, b, steps);
   if (nan) return nan;
 
+  // Infinities: opposite infinities cancel (invalid); otherwise the infinity wins.
   if (a.kind === 'infinity' || b.kind === 'infinity') {
     if (a.kind === 'infinity' && b.kind === 'infinity') {
       if (a.sign !== negB.sign) return invalidOutcome(steps, 'Infinity − Infinity (same sign) is undefined.');
@@ -212,6 +216,7 @@ function subtract(a, b, mode, steps) {
     detail: `${signedA} + (${signedB}) = ${total}, so the exact result is ${total} × 10^${qMin}.`,
   });
 
+  // Choose the sign of the result.
   let sign;
   if (total === 0n) {
     // IEEE 754 6.3: exact zero sums are +0, except -0 under round-down;
@@ -239,7 +244,12 @@ function subtract(a, b, mode, steps) {
   };
 }
 
-/** A ÷ B with exact integer division plus a sticky digit for the remainder. */
+/**
+ * A ÷ B using exact BigInt integer division.
+ * Special cases (NaN, infinities, division by zero, zero dividend) are handled first. For the
+ * finite case the dividend is scaled by 10^k so the quotient has enough digits, and a non-zero
+ * remainder is recorded as a sticky digit so the shared rounding code sees an inexact result.
+ */
 function divide(a, b, mode, steps) {
   const sign = a.sign ^ b.sign;
   steps.push({
@@ -269,6 +279,7 @@ function divide(a, b, mode, steps) {
     return { parsed: { kind: 'infinity', sign }, invalid: false, divideByZero: true };
   }
 
+  // Preferred exponent of an exact quotient is qA − qB (IEEE 754 cohort rule).
   const preferredQ = a.q - b.q;
   if (a.coeff === 0n) {
     steps.push({
@@ -300,7 +311,7 @@ function divide(a, b, mode, steps) {
   });
 
   if (remainder !== 0n) {
-    // The true quotient is slightly above `digits`; a trailing 1 acts as the sticky digit
+    // The true quotient is slightly above 'digits'; a trailing 1 acts as the sticky digit
     // so every rounding mode sees a non-zero tail.
     digits += '1';
     q -= 1n;
@@ -327,11 +338,10 @@ function divide(a, b, mode, steps) {
   };
 }
 
-/* ------------------------------------------------------------------ */
-/* Public entry point                                                  */
-/* ------------------------------------------------------------------ */
-
-/** Builds the "round to 7 digits" step from the exact result and the final encoding. */
+/**
+ * Builds the "round to 7 digits" step for the UI. This only explains the rounding;
+ * the encoder performs the actual rounding.
+ */
 function roundingStep(parsed, mode, encoded) {
   const title = `Round to ${DECIMAL32_PRECISION} digits (${MODE_NAMES[mode]})`;
   if (parsed.kind !== 'finite') {
@@ -393,6 +403,7 @@ export function computeDecimal32Operation({
     return { ok: false, error: 'Choose a valid rounding mode.' };
   }
 
+  // 1. Parse both operands (decimal text or decimal32 hex) into exact values.
   const pa = parseOperand(a, aFormat, mode);
   if (!pa.ok) return { ok: false, error: `Operand A: ${pa.error}` };
   const pb = parseOperand(b, bFormat, mode);
@@ -420,13 +431,16 @@ export function computeDecimal32Operation({
     detail: `Compute A ${symbol} B exactly, then round once using ${MODE_NAMES[mode]}.`,
   });
 
+  // 2. Compute the exact result (or a special value) for the chosen operation.
   const outcome =
     operation === OPERATIONS.SUBTRACT
       ? subtract(pa.operand, pb.operand, mode, steps)
       : divide(pa.operand, pb.operand, mode, steps);
 
+  // 3. Round once to 7 digits with the chosen mode and encode to decimal32 bits.
   const encoded = encodeParsedDecimal32(outcome.parsed, mode);
 
+  // 4. Add the explanation steps (rounding, overflow, underflow, encoding) for the UI.
   if (outcome.parsed.kind === 'finite') {
     const exactDigits = outcome.parsed.rawDigits.replace(/^0+/, '') || '0';
     steps.push({
@@ -461,6 +475,7 @@ export function computeDecimal32Operation({
           : `Coefficient ${encoded.significand}, exponent q = ${encoded.exponent}, biased exponent ${encoded.biasedExponent} (q + 101). Declets: ${encoded.decletDigits.join(' | ')} → hex ${encoded.hex}.`,
   });
 
+  // 5. Return the encoded result, decimal rendering, and flags (encoder flags + invalid / divide-by-zero).
   return {
     ok: true,
     operation,
