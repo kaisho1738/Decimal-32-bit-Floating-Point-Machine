@@ -78,6 +78,8 @@ describe('decimal32 subtraction', () => {
 
   it('handles infinities and quiets signaling NaNs', () => {
     expect(subtract(decimal('4'), decimal('Inf')).decimal).toBe('-Infinity');
+    expect(subtract(decimal('Inf'), decimal('5')).decimal).toBe('+Infinity');
+    expect(subtract(decimal('Inf'), decimal('-Inf')).decimal).toBe('+Infinity');
     expect(subtract(decimal('-Inf'), decimal('Inf')).decimal).toBe('-Infinity');
     expect(subtract(decimal('Inf'), decimal('Inf'))).toMatchObject({
       decimal: 'qNaN', result: { hex: '0x7C000000', flags: { invalidOperation: true } },
@@ -86,6 +88,26 @@ describe('decimal32 subtraction', () => {
       decimal: '-qNaN', result: { hex: '0xFC000000', flags: { invalidOperation: true } },
     });
     expect(subtract(decimal('qNaN'), decimal('1')).decimal).toBe('qNaN');
+  });
+
+  it('rounds 1 - 1e-8 (with carry) and resolves odd/even ties across all four modes', () => {
+    expect(subtract(decimal('1'), decimal('1e-8'), ROUNDING_MODES.TIES_TO_EVEN)).toMatchObject({
+      decimal: '1.000000', result: { flags: { inexact: true } },
+    });
+    expect(subtract(decimal('1'), decimal('1e-8'), ROUNDING_MODES.ROUND_UP).decimal).toBe('1.000000');
+    expect(subtract(decimal('1'), decimal('1e-8'), ROUNDING_MODES.CHOP).decimal).toBe('0.9999999');
+    expect(subtract(decimal('1'), decimal('1e-8'), ROUNDING_MODES.ROUND_DOWN).decimal).toBe('0.9999999');
+
+    // Exact positive tie: 1234566.5 (even) vs 1234567.5 (odd)
+    expect(subtract(decimal('1234567'), decimal('0.5'), ROUNDING_MODES.TIES_TO_EVEN).result.significand).toBe('1234566');
+    expect(subtract(decimal('1234568'), decimal('0.5'), ROUNDING_MODES.TIES_TO_EVEN).result.significand).toBe('1234568');
+    expect(subtract(decimal('1234567'), decimal('0.5'), ROUNDING_MODES.ROUND_UP).result.significand).toBe('1234567');
+    expect(subtract(decimal('1234567'), decimal('0.5'), ROUNDING_MODES.ROUND_DOWN).result.significand).toBe('1234566');
+
+    // Exact negative tie: -1234566.5
+    expect(subtract(decimal('0.5'), decimal('1234567'), ROUNDING_MODES.TIES_TO_EVEN).result.significand).toBe('1234566');
+    expect(subtract(decimal('0.5'), decimal('1234567'), ROUNDING_MODES.ROUND_UP).result.significand).toBe('1234566');
+    expect(subtract(decimal('0.5'), decimal('1234567'), ROUNDING_MODES.ROUND_DOWN).result.significand).toBe('1234567');
   });
 });
 
@@ -167,7 +189,18 @@ describe('decimal32 division', () => {
     });
     expect(divide(decimal('-Inf'), decimal('0')).result.flags.divisionByZero).toBeUndefined();
     expect(divide(decimal('4'), decimal('-Inf')).result.hex).toBe('0x80000000');
+    expect(divide(decimal('5'), decimal('1e300')).result.category).toBe('zero');
     expect(divide(decimal('0.00'), decimal('-2')).result.hex).toBe(encodeDecimal32('-0.00').hex);
     expect(divide(hex('7E000000'), decimal('2')).result.flags.invalidOperation).toBe(true);
+  });
+
+  it('flags long exact terminating quotients with >7 digits as inexact and validates options', () => {
+    // 1 / 8388608 = 1.1920928955078125e-7 (17 exact digits -> rounds to 1.192093e-7)
+    expect(divide(decimal('1'), decimal('8388608'))).toMatchObject({
+      ok: true,
+      result: { significand: '1192093', flags: { inexact: true } },
+    });
+    expect(calculateDecimal32({ left: decimal('1'), right: decimal('1'), operation: 'add' }).ok).toBe(false);
+    expect(calculateDecimal32({ left: decimal('1'), right: decimal('1'), operation: 'divide', roundingMode: 'bogus' }).ok).toBe(false);
   });
 });
