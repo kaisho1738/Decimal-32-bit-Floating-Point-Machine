@@ -1,7 +1,6 @@
 /**
  * Exact decimal digit-string rounding helpers.
- * Supports round-to-nearest ties-to-even (IEEE 754 default) and provides
- * shared hooks for future Feature 2 rounding modes.
+ * Supports the four rounding modes used by the demonstrator and arithmetic.
  */
 
 export const ROUNDING_MODES = {
@@ -32,12 +31,7 @@ export function incrementDigitString(digitStr) {
 /**
  * Determines whether to increment magnitude given the discarded tail digits.
  */
-function shouldIncrement(keptDigits, discardedDigits, mode, isNegative) {
-  const hasNonZeroTail = /[1-9]/.test(discardedDigits);
-  if (!hasNonZeroTail) {
-    return false;
-  }
-
+function shouldIncrement(keptDigits, discardedDigits, mode, isNegative, trailingNonzero) {
   switch (mode) {
     case ROUNDING_MODES.CHOP:
       return false;
@@ -49,7 +43,7 @@ function shouldIncrement(keptDigits, discardedDigits, mode, isNegative) {
       const guard = Number(discardedDigits[0]);
       if (guard > 5) return true;
       if (guard < 5) return false;
-      const stickyNonZero = /[1-9]/.test(discardedDigits.slice(1));
+      const stickyNonZero = trailingNonzero || /[1-9]/.test(discardedDigits.slice(1));
       if (stickyNonZero) return true;
       const lastKept = Number(keptDigits[keptDigits.length - 1] ?? 0);
       return lastKept % 2 === 1;
@@ -67,13 +61,15 @@ function shouldIncrement(keptDigits, discardedDigits, mode, isNegative) {
  * @param {number} targetLength - Target digit count (>= 1)
  * @param {string} [mode=ROUNDING_MODES.TIES_TO_EVEN]
  * @param {boolean} [isNegative=false]
+ * @param {boolean} [trailingNonzero=false] - Nonzero tail after the supplied discarded digits
  * @returns {{ digits: string, carry: boolean, inexact: boolean }}
  */
 export function roundDecimalDigits(
   digits,
   targetLength,
   mode = ROUNDING_MODES.TIES_TO_EVEN,
-  isNegative = false
+  isNegative = false,
+  trailingNonzero = false
 ) {
   if (!Number.isInteger(targetLength) || targetLength < 1) {
     throw new RangeError(`targetLength must be a positive integer, got ${targetLength}`);
@@ -84,9 +80,9 @@ export function roundDecimalDigits(
 
   const kept = digits.slice(0, targetLength);
   const discarded = digits.slice(targetLength);
-  const inexact = /[1-9]/.test(discarded);
+  const inexact = trailingNonzero || /[1-9]/.test(discarded);
 
-  if (!shouldIncrement(kept, discarded, mode, isNegative)) {
+  if (!inexact || !shouldIncrement(kept, discarded, mode, isNegative, trailingNonzero)) {
     return { digits: kept, carry: false, inexact };
   }
 

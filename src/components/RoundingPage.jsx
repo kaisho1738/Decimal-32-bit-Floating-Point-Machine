@@ -12,7 +12,8 @@ const PRESETS = {
   10: [['1.55', 2], ['-1.55', 2], ['1.45', 2], ['1.4501', 2], ['9.999', 3], ['0.00012235', 4], ['12.3400', 4], ['-0', 2]],
   2: [['1.101', 3], ['-1.101', 3], ['1.011', 3], ['1.1011', 3], ['1.111', 3], ['0.001011', 3], ['101.100', 4], ['-0', 2]],
 };
-const FIELD = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600/30';
+const FIELD =
+  'w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 placeholder-zinc-500 transition focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900/10';
 
 export default function RoundingPage() {
   const [radix, setRadix] = useState(10);
@@ -20,68 +21,196 @@ export default function RoundingPage() {
   const [precision, setPrecision] = useState('2');
   const [result, setResult] = useState(() => demonstrateRounding('1.55', 10, 2));
   const unit = radix === 10 ? 'digits' : 'bits';
+
   function run(value = input, base = radix, target = precision) {
     setResult(demonstrateRounding(value, base, /^\d+$/.test(String(target).trim()) ? Number(target) : NaN));
   }
+
   function chooseBase(base) {
     if (base === radix) return;
     const [value, target] = PRESETS[base][0];
-    setRadix(base); setInput(value); setPrecision(String(target)); run(value, base, target);
+    setRadix(base);
+    setInput(value);
+    setPrecision(String(target));
+    run(value, base, target);
   }
+
   function choosePreset(value, target) {
-    setInput(value); setPrecision(String(target)); run(value, radix, target);
+    setInput(value);
+    setPrecision(String(target));
+    run(value, radix, target);
   }
+
   return (
     <div className="space-y-5">
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-        <h2 className="text-base font-semibold text-slate-900">Rounding methods</h2>
-        <p className="mt-1 text-sm text-slate-600">Compare the four IEEE 754 rounding rules using significant {unit}, independently of the decimal32 converter's fixed precision.</p>
-        <form className="mt-5 space-y-4" onSubmit={(event) => { event.preventDefault(); run(); }}>
+      <section className="rounded-xl border border-zinc-200 bg-white p-5 sm:p-6">
+        <div className="border-b border-zinc-100 pb-3">
+          <h2 className="text-base font-semibold text-zinc-900">Rounding Methods</h2>
+          <p className="mt-1 text-sm text-zinc-600">
+            Compare the four IEEE 754 rounding rules using significant {unit}, independently of the decimal32 converter's fixed precision.
+          </p>
+        </div>
+
+        <form
+          className="mt-4 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            run();
+          }}
+        >
           <fieldset>
-            <legend className="mb-2 text-xs font-semibold text-slate-600">Input base</legend>
-            <div className="flex gap-2">
-              {[10, 2].map((base) => <button key={base} type="button" aria-pressed={radix === base} onClick={() => chooseBase(base)} className={`rounded-lg border px-4 py-2 text-sm font-medium ${radix === base ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-300 text-slate-600'}`}>{base === 10 ? 'Decimal (base 10)' : 'Binary (base 2)'}</button>)}
+            <legend className="mb-2 text-xs font-semibold text-zinc-700">Input base</legend>
+            <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-100 p-0.5">
+              {[10, 2].map((base) => {
+                const active = radix === base;
+                return (
+                  <button
+                    key={base}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => chooseBase(base)}
+                    className={`cursor-pointer rounded-md px-3.5 py-1.5 text-sm font-medium transition ${
+                      active
+                        ? 'bg-white text-zinc-900 ring-1 ring-zinc-200'
+                        : 'text-zinc-600 hover:text-zinc-900'
+                    }`}
+                  >
+                    {base === 10 ? 'Decimal (base 10)' : 'Binary (base 2)'}
+                  </button>
+                );
+              })}
             </div>
           </fieldset>
+
           <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
-            <label className="space-y-1 text-xs font-semibold text-slate-600">Number
-              <input className={`${FIELD} font-mono`} value={input} maxLength={4096} onChange={(e) => {setInput(e.target.value); setResult(null);}} spellCheck={false} autoComplete="off" placeholder={radix === 10 ? '-1.55 or 1.25e-4' : '-1.101 or 0b1.01'}/>
+            <label className="space-y-1.5 text-xs font-semibold text-zinc-700">
+              <span>Number</span>
+              <input
+                className={`${FIELD} font-mono`}
+                value={input}
+                maxLength={4096}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setResult(null);
+                }}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={radix === 10 ? '-1.55 or 1.25e-4' : '-1.101 or 0b1.01'}
+              />
             </label>
-            <label className="space-y-1 text-xs font-semibold text-slate-600">Target significant {unit}
-              <input className={FIELD} type="text" inputMode="numeric" value={precision} onChange={(e) => {setPrecision(e.target.value); setResult(null);}} placeholder={`1–${MAX_PRECISION}`}/>
+            <label className="space-y-1.5 text-xs font-semibold text-zinc-700">
+              <span>Target significant {unit}</span>
+              <input
+                className={`${FIELD} font-mono`}
+                type="text"
+                inputMode="numeric"
+                value={precision}
+                onChange={(e) => {
+                  setPrecision(e.target.value);
+                  setResult(null);
+                }}
+                placeholder={`1–${MAX_PRECISION}`}
+              />
             </label>
           </div>
-          <p className="text-xs text-slate-500">Leading zeros are not significant. {radix === 10 ? 'Scientific notation uses e.' : 'Optional 0b prefix; p denotes a power of two.'}</p>
-          <button type="submit" className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600/30">Compare rounding methods</button>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-zinc-600">
+              Leading zeros are not significant. {radix === 10 ? 'Scientific notation uses e.' : 'Optional 0b prefix; p denotes a power of two.'}
+            </p>
+            <button
+              type="submit"
+              className="cursor-pointer rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-900/25 active:bg-zinc-950"
+            >
+              Compare rounding methods
+            </button>
+          </div>
         </form>
-        <div className="mt-4 flex flex-wrap gap-2" aria-label="Example inputs">
-          {PRESETS[radix].map(([value, target]) => <button key={value} type="button" onClick={() => choosePreset(value, target)} className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 font-mono text-xs text-slate-700 hover:bg-blue-50">{value} → {target}</button>)}
+
+        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-zinc-100 pt-4" aria-label="Test vectors">
+          <span className="mr-1 text-xs font-medium text-zinc-600">Test vectors:</span>
+          {PRESETS[radix].map(([value, target]) => {
+            const active = input.trim() === value && String(precision).trim() === String(target);
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => choosePreset(value, target)}
+                className={`cursor-pointer rounded-md border px-2.5 py-1 font-mono text-xs transition ${
+                  active
+                    ? 'border-zinc-900 bg-zinc-900 font-medium text-white'
+                    : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100'
+                }`}
+              >
+                {value} → {target}
+              </button>
+            );
+          })}
         </div>
       </section>
-      {result && !result.ok && <section role="alert" className="rounded-xl border border-rose-200 bg-white p-5 text-sm text-rose-700">{result.error}</section>}
-      {result?.ok && <div aria-live="polite" className="space-y-5">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-          <h2 className="text-base font-semibold">Rounding breakdown</h2>
-          <p className="mt-2 break-all font-mono text-sm">{result.original}</p>
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-            <div><dt className="text-xs text-slate-500">Kept {unit}</dt><dd className="mt-1 break-all font-mono text-blue-700">{result.kept}</dd></div>
-            <div><dt className="text-xs text-slate-500">Discarded {unit}</dt><dd className="mt-1 break-all font-mono text-amber-700">{result.discarded || 'None'}</dd></div>
-            <div><dt className="text-xs text-slate-500">First discarded</dt><dd className="mt-1 font-mono">{result.firstDiscarded ?? '—'}</dd></div>
-            <div><dt className="text-xs text-slate-500">Remaining nonzero?</dt><dd className="mt-1">{result.sticky ? 'Yes' : 'No'}</dd></div>
-          </dl>
-          <p className="mt-3 text-xs text-slate-600">{result.midpoint ? 'Exact midpoint: ties-to-even checks the parity of the last retained digit.' : 'Not an exact midpoint.'}</p>
+
+      {result && !result.ok && (
+        <section role="alert" className="rounded-xl border border-rose-200 bg-white p-5 text-sm text-rose-700">
+          {result.error}
         </section>
-        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-          <h2 className="border-b border-slate-100 pb-3 text-base font-semibold">Rounded results</h2>
-          <div className="divide-y divide-slate-100">
-            {result.results.map((row) => <article key={row.mode} className="grid gap-2 py-4 sm:grid-cols-[1fr_1fr]">
-              <div><h3 className="text-sm font-semibold">{LABELS[row.mode][0]}</h3><p className="text-xs text-slate-500">{LABELS[row.mode][1]}</p></div>
-              <div className="min-w-0"><p className="break-all font-mono text-lg font-semibold text-slate-900">{row.value}</p><p className="break-all font-mono text-xs text-slate-500">{row.scientific} · base {result.radix}</p></div>
-              <p className="text-xs text-slate-600 sm:col-span-2">{row.reason}</p>
-            </article>)}
-          </div>
-        </section>
-      </div>}
+      )}
+
+      {result?.ok && (
+        <div aria-live="polite" className="space-y-5">
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 sm:p-6">
+            <div className="border-b border-zinc-100 pb-3">
+              <h2 className="text-base font-semibold text-zinc-900">Rounding Breakdown</h2>
+            </div>
+            <p className="mt-3 break-all font-mono text-sm font-medium text-zinc-900">{result.original}</p>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">Kept {unit}</dt>
+                <dd className="mt-1 break-all font-mono font-semibold text-indigo-700">{result.kept}</dd>
+              </div>
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">Discarded {unit}</dt>
+                <dd className="mt-1 break-all font-mono font-semibold text-amber-700">{result.discarded || 'None'}</dd>
+              </div>
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">First discarded</dt>
+                <dd className="mt-1 font-mono font-semibold text-zinc-900">{result.firstDiscarded ?? '—'}</dd>
+              </div>
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50/80 p-3">
+                <dt className="text-[11px] font-semibold uppercase tracking-wider text-zinc-600">Remaining nonzero?</dt>
+                <dd className="mt-1 font-semibold text-zinc-900">{result.sticky ? 'Yes' : 'No'}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-xs text-zinc-600">
+              {result.midpoint
+                ? 'Exact midpoint: ties-to-even checks the parity of the last retained digit.'
+                : 'Not an exact midpoint.'}
+            </p>
+          </section>
+
+          <section className="rounded-xl border border-zinc-200 bg-white p-5 sm:p-6">
+            <h2 className="border-b border-zinc-100 pb-3 text-base font-semibold text-zinc-900">
+              Rounded Results
+            </h2>
+            <div className="divide-y divide-zinc-100">
+              {result.results.map((row) => (
+                <article key={row.mode} className="grid gap-2 py-4 first:pt-3 last:pb-0 sm:grid-cols-[1fr_1fr]">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-900">{LABELS[row.mode][0]}</h3>
+                    <p className="text-xs text-zinc-600">{LABELS[row.mode][1]}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="break-all font-mono text-lg font-semibold text-zinc-900">{row.value}</p>
+                    <p className="break-all font-mono text-xs text-zinc-600">
+                      {row.scientific} · base {result.radix}
+                    </p>
+                  </div>
+                  <p className="text-xs text-zinc-600 sm:col-span-2">{row.reason}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
