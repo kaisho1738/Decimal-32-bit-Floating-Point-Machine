@@ -67,6 +67,11 @@
 
 ---
 
+## Youtube Video Walkthrough Link
+- https://youtu.be/dBFrFC-I1dQ
+
+---
+
 ## Contributors
 
 - alliyah cristine dadula
